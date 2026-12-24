@@ -1,0 +1,1086 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Planeta em Dados | Felipe Tavares Rodrigues</title>
+<meta name="description" content="Dashboards sobre clima, desmatamento, aquecimento global e gelo da Antártica, com dados públicos atualizados por pipelines no Databricks.">
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.4/dist/chart.umd.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/d3@7.9.0/dist/d3.min.js"></script>
+<style>
+  :root {
+    --bg: #111111;
+    --surface-1: #191919;
+    --surface-2: #222222;
+    --border: #2e2e2e;
+    --text-primary: #efefef;
+    --text-secondary: #9c9c9c;
+    --grid: #2a2a2a;
+    --s1: #338ced;  /* azul   */
+    --s2: #e76624;  /* laranja */
+    --s3: #00a888;  /* aqua   */
+    --s4: #d28e05;  /* amarelo */
+    --s6: #0aac23;  /* verde  */
+    --s8: #eb6263;  /* vermelho */
+    --neutral: #383838;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; background: var(--bg); color: var(--text-primary);
+    font: 15px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  }
+  .app { display: grid; grid-template-columns: 248px 1fr; min-height: 100vh; }
+  .sidebar {
+    position: sticky; top: 0; height: 100vh; overflow-y: auto;
+    background: var(--surface-1); border-right: 1px solid var(--border); padding: 24px 16px;
+    display: flex; flex-direction: column;
+  }
+  .brand { display: flex; align-items: center; gap: 10px; padding: 0 8px 24px; }
+  .brand .logo { width: 34px; height: 34px; border-radius: 8px; background: #1f4a2c; display: grid; place-items: center; flex: none; }
+  .brand .nome { font-size: 19px; font-weight: 700; letter-spacing: -0.02em; line-height: 1.1; }
+  .menu { display: flex; flex-direction: column; gap: 2px; }
+  .menu button {
+    display: flex; align-items: center; gap: 12px; width: 100%; text-align: left;
+    background: none; border: 0; border-radius: 8px; padding: 9px 10px;
+    color: var(--text-secondary); font: inherit; font-size: 14px; cursor: pointer;
+  }
+  .menu button svg { width: 18px; height: 18px; flex: none; stroke: currentColor; fill: none; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+  .menu button:hover { background: var(--surface-2); color: var(--text-primary); }
+  .menu button[aria-selected="true"] { background: var(--surface-2); color: var(--text-primary); font-weight: 600; box-shadow: inset 3px 0 0 var(--s6); }
+  .menu-titulo { color: var(--text-secondary); font-size: 11px; text-transform: uppercase; letter-spacing: .08em; padding: 16px 10px 6px; }
+  .sidebar .autor { margin-top: auto; padding: 16px 10px 0; border-top: 1px solid var(--border); font-size: 12px; color: var(--text-secondary); }
+  .sidebar .autor a { color: var(--text-primary); text-decoration: none; font-weight: 600; display: block; font-size: 13px; margin-bottom: 2px; }
+  .conteudo { min-width: 0; }
+  header { padding: 32px 32px 0; max-width: 1240px; }
+  header h1 { margin: 0; font-size: 28px; letter-spacing: -0.02em; }
+  header p { margin: 6px 0 0; color: var(--text-secondary); }
+  .page-title { margin: 32px 0 4px; font-size: 20px; letter-spacing: -0.01em; }
+  main { max-width: 1240px; padding: 0 32px 24px; }
+  .topbar { display: none; }
+  @media (max-width: 860px) {
+    .app { grid-template-columns: 1fr; }
+    .sidebar { position: fixed; z-index: 20; left: 0; top: 0; width: 260px; transform: translateX(-100%); transition: transform .2s; box-shadow: 0 0 40px #000; }
+    .sidebar.aberto { transform: none; }
+    .topbar { display: flex; align-items: center; gap: 12px; position: sticky; top: 0; z-index: 10; background: var(--surface-1); border-bottom: 1px solid var(--border); padding: 10px 16px; }
+    .topbar button { background: none; border: 0; color: var(--text-primary); padding: 6px; cursor: pointer; }
+    .topbar .nome { font-weight: 700; }
+    header { padding: 20px 16px 0; }
+    main { padding: 0 16px 24px; }
+  }
+  section[hidden] { display: none; }
+  .intro { color: var(--text-secondary); margin: 0 0 20px; max-width: 760px; }
+  .row { display: grid; gap: 16px; margin-bottom: 16px; }
+  .kpis { grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); }
+  .two { grid-template-columns: repeat(auto-fit, minmax(420px, 1fr)); }
+  .card { background: var(--surface-1); border: 1px solid var(--border); border-radius: 12px; padding: 18px; min-width: 0; }
+  .card h3 { margin: 0 0 4px; font-size: 15px; }
+  .card .sub { margin: 0 0 12px; color: var(--text-secondary); font-size: 13px; }
+  .kpi .label { color: var(--text-secondary); font-size: 13px; }
+  .kpi .value { font-size: 30px; font-weight: 700; letter-spacing: -0.02em; margin-top: 2px; }
+  .kpi .note { color: var(--text-secondary); font-size: 12px; margin-top: 2px; }
+  .chart { position: relative; height: 300px; }
+  .chart.tall { height: 420px; }
+  .filters { display: flex; gap: 12px; align-items: center; margin-bottom: 16px; flex-wrap: wrap; }
+  .filters label { color: var(--text-secondary); font-size: 13px; }
+  select {
+    background: var(--surface-2); color: var(--text-primary); border: 1px solid var(--border);
+    border-radius: 8px; padding: 7px 10px; font: inherit;
+  }
+  .cities { grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); }
+  .city { cursor: pointer; transition: border-color .15s; }
+  .city[aria-pressed="true"] { border-color: var(--s1); }
+  .city .name { font-weight: 600; }
+  .city .temp { font-size: 28px; font-weight: 700; }
+  .city .meta { color: var(--text-secondary); font-size: 12px; }
+  .empty { color: var(--text-secondary); padding: 40px; text-align: center; border: 1px dashed var(--border); border-radius: 12px; }
+  .stamp { color: var(--text-secondary); font-size: 12px; margin-top: 8px; }
+  details { margin-top: 10px; }
+  summary { color: var(--text-secondary); font-size: 13px; cursor: pointer; }
+  table { width: 100%; border-collapse: collapse; font-size: 13px; margin-top: 8px; }
+  th, td { text-align: left; padding: 5px 8px; border-bottom: 1px solid var(--border); }
+  td.n, th.n { text-align: right; font-variant-numeric: tabular-nums; }
+  .table-wrap { max-height: 260px; overflow: auto; }
+  footer { max-width: 1240px; padding: 8px 32px 40px; color: var(--text-secondary); font-size: 13px; }
+  footer code { background: var(--surface-2); padding: 1px 5px; border-radius: 4px; }
+  .panorama { margin-top: 24px; }
+  .panorama-top { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin-bottom: 14px; }
+  .panorama-top h2 { margin: 0; font-size: 20px; letter-spacing: -0.01em; }
+  .pano-cards { display: grid; gap: 12px; grid-template-columns: repeat(auto-fit, minmax(250px, 1fr)); }
+  .pano { background: var(--surface-1); border: 1px solid var(--border); border-radius: 12px; padding: 16px; min-width: 0; }
+  .pano .label { color: var(--text-secondary); font-size: 13px; }
+  .pano .value { font-size: 28px; font-weight: 700; letter-spacing: -0.02em; margin-top: 2px; font-variant-numeric: tabular-nums; }
+  .pano .value small { font-size: 15px; font-weight: 600; color: var(--text-secondary); margin-left: 3px; }
+  .pano .delta { font-size: 12px; margin-top: 2px; color: var(--text-secondary); }
+  .pano .delta .pior { color: #eb6263; font-weight: 600; }
+  .pano .delta .melhor { color: #0aac23; font-weight: 600; }
+  .pano .delta .estavel { color: var(--text-primary); font-weight: 600; }
+  .pano .spark { display: block; width: 100%; height: 34px; margin-top: 8px; }
+  .pano .fonte { color: var(--text-secondary); font-size: 11px; margin-top: 6px; opacity: .8; }
+  .pano.sem-dado .value { color: var(--text-secondary); font-size: 18px; padding: 6px 0; }
+  .pano { cursor: pointer; transition: border-color .15s, transform .15s; }
+  .pano:hover, .pano:focus-visible { border-color: var(--s6); outline: none; }
+  .pano .abrir { color: var(--text-secondary); font-size: 11px; float: right; opacity: 0; transition: opacity .15s; }
+  .pano:hover .abrir, .pano:focus-visible .abrir { opacity: 1; }
+  dialog.detalhe {
+    width: min(960px, 94vw); max-height: 90vh; padding: 0; border: 1px solid var(--border); border-radius: 14px;
+    background: var(--surface-1); color: var(--text-primary); overflow: auto;
+  }
+  dialog.detalhe::backdrop { background: rgba(0,0,0,.7); backdrop-filter: blur(2px); }
+  .det-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; padding: 20px 22px 0; }
+  .det-head h3 { margin: 0; font-size: 20px; }
+  .det-head .sub { margin: 4px 0 0; color: var(--text-secondary); font-size: 13px; }
+  .det-fechar { background: var(--surface-2); border: 1px solid var(--border); color: var(--text-primary); border-radius: 8px; width: 34px; height: 34px; font-size: 18px; cursor: pointer; flex: none; }
+  .det-body { padding: 16px 22px 22px; }
+  .det-controles { display: flex; gap: 16px; flex-wrap: wrap; align-items: center; margin-bottom: 14px; }
+  .seg { display: inline-flex; background: var(--surface-2); border: 1px solid var(--border); border-radius: 8px; padding: 2px; }
+  .seg button { background: none; border: 0; color: var(--text-secondary); font: inherit; font-size: 13px; padding: 6px 12px; border-radius: 6px; cursor: pointer; }
+  .seg button[aria-pressed="true"] { background: var(--surface-1); color: var(--text-primary); font-weight: 600; }
+  .det-kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 10px; margin-bottom: 14px; }
+  .det-kpis div { background: var(--surface-2); border-radius: 10px; padding: 10px 12px; }
+  .det-kpis span { display: block; color: var(--text-secondary); font-size: 12px; }
+  .det-kpis strong { font-size: 18px; font-variant-numeric: tabular-nums; }
+  .borboleta { display: grid; grid-template-columns: 1fr 1fr; gap: 0; }
+  .borboleta .lado-titulo { color: var(--text-secondary); font-size: 12px; font-weight: 600; margin: 0 8px 4px; }
+  @media (max-width: 700px) { .borboleta { grid-template-columns: 1fr; } }
+  .globo { margin-top: 20px; }
+  .globo .card { padding: 18px 18px 14px; }
+  .globo-controles { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; margin-bottom: 12px; }
+  .globo-controles input[type="number"] { width: 84px; background: var(--surface-2); color: var(--text-primary); border: 1px solid var(--border); border-radius: 8px; padding: 7px 10px; font: inherit; font-weight: 700; }
+  .globo-wrap { position: relative; border-radius: 10px; overflow: hidden; background: #0d1117; }
+  #globo-canvas { display: block; width: 100%; height: auto; }
+  .globo-overlay { position: absolute; left: 16px; top: 12px; pointer-events: none; }
+  .globo-overlay .ano { font-size: 44px; font-weight: 800; letter-spacing: -0.03em; line-height: 1; text-shadow: 0 2px 12px #000; }
+  .globo-overlay .linha { font-size: 13px; color: var(--text-primary); margin-top: 6px; text-shadow: 0 1px 6px #000; }
+  .globo-overlay .linha b { font-variant-numeric: tabular-nums; }
+  .globo-legendas { display: flex; gap: 28px; flex-wrap: wrap; margin-top: 10px; }
+  .pano-nota { color: var(--text-secondary); font-size: 12px; margin-top: 8px; }
+  input[type="range"] { width: 260px; accent-color: var(--s6); }
+  .ano-label { font-size: 20px; min-width: 50px; font-variant-numeric: tabular-nums; }
+  .play { background: var(--surface-2); color: var(--text-primary); border: 1px solid var(--border); border-radius: 8px; padding: 7px 14px; font: inherit; cursor: pointer; }
+  .map-wrap { position: relative; }
+  #desm-mapa { width: 100%; height: auto; display: block; }
+  #desm-mapa path { stroke: var(--surface-1); stroke-width: 0.5; cursor: pointer; transition: fill .35s, opacity .2s; }
+  #desm-mapa path:hover { stroke: var(--text-primary); stroke-width: 1.2; }
+  #desm-mapa path.fora { opacity: 0.25; filter: grayscale(1); }
+  .map-tip { position: absolute; pointer-events: none; background: #000; border-radius: 8px; padding: 8px 10px; font-size: 13px; white-space: nowrap; }
+  .legend { display: flex; align-items: center; gap: 10px; font-size: 12px; color: var(--text-secondary); margin-top: 8px; }
+  .legend .bar { height: 10px; width: 240px; border-radius: 3px; }
+  @media (max-width: 520px) { .two { grid-template-columns: 1fr; } input[type="range"] { width: 100%; } }
+</style>
+</head>
+<body>
+
+<div class="app">
+<aside class="sidebar" id="sidebar">
+  <div class="brand"><div class="logo"><svg width="20" height="20" viewBox="0 0 20 20" aria-hidden="true"><g stroke="#3ddc5a" stroke-width="1.8" stroke-linecap="round"><path d="M4 9 9 4"/><path d="M4 13 13 4"/><path d="M5 16 16 5"/><path d="M9 16 16 9"/><path d="M13 16l3-3"/></g></svg></div><div class="nome">Planeta<br>em Dados</div></div>
+  <div class="menu-titulo">Painéis</div>
+  <nav class="menu" role="tablist" aria-orientation="vertical">
+      <button role="tab" data-tab="visao" aria-selected="true"><svg viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="9" rx="1.5"/><rect x="14" y="3" width="7" height="5" rx="1.5"/><rect x="14" y="12" width="7" height="9" rx="1.5"/><rect x="3" y="16" width="7" height="5" rx="1.5"/></svg><span>Visão geral</span></button>
+      <button role="tab" data-tab="clima" aria-selected="false"><svg viewBox="0 0 24 24"><path d="M14 14.76V3.5a2.5 2.5 0 0 0-5 0v11.26a4.5 4.5 0 1 0 5 0z"/></svg><span>Clima agora</span></button>
+      <button role="tab" data-tab="desmatamento" aria-selected="false"><svg viewBox="0 0 24 24"><path d="M12 22v-6"/><path d="M12 16 7 16 a5 5 0 0 1-1.6-9.7A6 6 0 0 1 17.6 6.3 5 5 0 0 1 17 16z"/></svg><span>Desmatamento</span></button>
+      <button role="tab" data-tab="aquecimento" aria-selected="false"><svg viewBox="0 0 24 24"><path d="M12 2c1 3 4 5 4 9a4 4 0 0 1-8 0c0-2 1-3 2-4 0 2 1 3 2 3 0-3-1-5 0-8z"/><path d="M5 20h14"/></svg><span>Aquecimento global</span></button>
+      <button role="tab" data-tab="antartica" aria-selected="false"><svg viewBox="0 0 24 24"><path d="M12 2v20"/><path d="m4.9 6 14.2 12"/><path d="m4.9 18 14.2-12"/><path d="m9 3 3 3 3-3"/><path d="m9 21 3-3 3 3"/></svg><span>Gelo da Antártica</span></button>
+  </nav>
+  <div class="autor"><a href="https://www.linkedin.com/" id="linkedin">Felipe Tavares Rodrigues</a>Analista de Dados · Databricks, Python, SQL</div>
+</aside>
+
+<div class="conteudo">
+<div class="topbar"><button id="abrir-menu" aria-label="Abrir menu"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 6h16M4 12h16M4 18h16"/></svg></button><span class="nome">Planeta em Dados</span></div>
+<header>
+  <h1>Planeta em Dados</h1>
+  <p>Dashboards com dados públicos, atualizados automaticamente por pipelines em Python no Databricks.</p>
+</header>
+
+
+<main>
+  <h2 class="page-title" id="titulo-pagina">Visão geral</h2>
+  <!-- VISÃO GERAL -->
+  <section id="visao">
+    <p class="intro">Como o planeta mudou ano a ano: floresta, temperatura, gelo e CO₂. Clique num card para ver o histórico completo.</p>
+  <section class="panorama" id="panorama" aria-label="Panorama do planeta">
+    <div class="panorama-top">
+      <h2>Como estava o planeta em <span id="pano-ano-titulo">–</span></h2>
+      <input type="range" id="pano-ano" aria-label="Ano do panorama">
+      <button id="pano-play" class="play" aria-label="Animar os anos do panorama">▶ Play</button>
+    </div>
+    <div class="pano-cards" id="pano-cards"></div>
+    <p class="pano-nota" id="pano-nota"></p>
+  </section>
+  <section class="globo" id="globo" aria-label="Mapa animado do planeta">
+    <div class="card">
+      <div class="globo-controles">
+        <h2 style="margin:0;font-size:20px;letter-spacing:-0.01em;margin-right:8px">O planeta ao longo dos anos</h2>
+        <label for="globo-ano-input" style="color:var(--text-secondary);font-size:13px">Ano</label>
+        <input type="number" id="globo-ano-input" inputmode="numeric">
+        <input type="range" id="globo-ano" aria-label="Ano do mapa">
+        <button id="globo-play" class="play">▶ Play</button>
+        <div class="seg" id="globo-camada" role="group" aria-label="O que mostrar">
+          <button data-k="floresta" aria-pressed="true">Floresta + oceano</button>
+          <button data-k="temp" aria-pressed="false">Temperatura</button>
+        </div>
+      </div>
+      <div class="globo-wrap">
+        <canvas id="globo-canvas" width="960" height="470" role="img" aria-label="Mapa do planeta: floresta por país e temperatura"></canvas>
+        <div class="globo-overlay"><div class="ano" id="globo-ano-grande">–</div><div class="linha" id="globo-resumo"></div></div>
+        <div class="map-tip" id="globo-tip" hidden></div>
+      </div>
+      <div class="globo-legendas" id="globo-legendas"></div>
+      <p class="pano-nota" id="globo-nota"></p>
+    </div>
+  </section>
+  <div class="card" id="vg-riqueza" style="margin-top:16px">
+    <div class="filters">
+      <label for="vg-ordem">Ordenar por</label>
+      <select id="vg-ordem">
+        <option value="co2">Quem mais polui</option>
+        <option value="pib">Quem mais gera riqueza</option>
+        <option value="intensidade">Mais poluição por dólar</option>
+      </select>
+    </div>
+    <h3 id="vg-riq-titulo">Riqueza x poluição dos maiores países</h3>
+    <p class="sub" id="vg-riq-sub">PIB em dólares (esquerda) e CO₂ emitido (direita), no mesmo ano</p>
+    <div class="borboleta">
+      <div class="lado"><div class="lado-titulo" style="text-align:right">PIB (US$)</div><div class="chart" id="vg-riq-alt-1"><canvas id="vg-pib"></canvas></div></div>
+      <div class="lado"><div class="lado-titulo">CO₂ emitido (mi t)</div><div class="chart" id="vg-riq-alt-2"><canvas id="vg-co2p"></canvas></div></div>
+    </div>
+    <p class="pano-nota" id="vg-riq-nota"></p>
+  </div>
+  </section>
+
+  <!-- CLIMA -->
+  <section id="clima" hidden>
+    <p class="intro">Condições de agora e temperaturas dos últimos 7 dias e dos próximos 7, em seis capitais. Clique numa cidade para ver o detalhe.</p>
+    <div class="row cities" id="clima-cidades"></div>
+    <div class="row two">
+      <div class="card"><h3>Temperatura máxima e mínima</h3><p class="sub" id="clima-sub">°C por dia</p><div class="chart"><canvas id="clima-temp"></canvas></div></div>
+      <div class="card"><h3>Chuva</h3><p class="sub">mm por dia</p><div class="chart"><canvas id="clima-chuva"></canvas></div></div>
+    </div>
+    <p class="stamp" id="clima-stamp"></p>
+  </section>
+
+  <!-- DESMATAMENTO -->
+  <section id="desmatamento" hidden>
+    <p class="intro">Área coberta por floresta no mundo e em cada país, ano a ano desde 1990. Arraste o seletor de ano ou aperte play para ver o mapa mudar. Dados da FAO publicados pelo Banco Mundial.</p>
+    <div class="filters">
+      <label for="desm-regiao">Região</label><select id="desm-regiao"></select>
+      <label for="desm-ano">Ano</label>
+      <input type="range" id="desm-ano" min="1990" max="2020" step="1">
+      <strong id="desm-ano-label" class="ano-label"></strong>
+      <button id="desm-play" class="play" aria-label="Animar os anos">▶ Play</button>
+    </div>
+    <div class="row kpis" id="desm-kpis"></div>
+    <div class="card" style="margin-bottom:16px">
+      <h3 id="desm-mapa-titulo">Floresta no mundo</h3><p class="sub">% do território de cada país coberto por floresta. Passe o mouse num país, clique para ver a história dele.</p>
+      <div class="map-wrap"><svg id="desm-mapa" viewBox="0 0 960 470" role="img" aria-label="Mapa da cobertura florestal por país"></svg><div class="map-tip" id="desm-tip" hidden></div></div>
+      <div class="legend" id="desm-legenda"></div>
+    </div>
+    <div class="row two">
+      <div class="card"><h3 id="desm-area-titulo">Floresta no mundo</h3><p class="sub">% da área terrestre coberta por floresta</p><div class="chart"><canvas id="desm-mundo"></canvas></div></div>
+      <div class="card">
+        <div class="filters"><label for="desm-pais">País</label><select id="desm-pais"></select></div>
+        <h3 id="desm-pais-titulo">Floresta no país</h3><p class="sub">mil km² de floresta</p>
+        <div class="chart" style="height:250px"><canvas id="desm-serie"></canvas></div>
+      </div>
+    </div>
+    <div class="row two">
+      <div class="card"><h3>Quem mais perdeu floresta</h3><p class="sub" id="desm-perdas-sub">mil km², desde 1990</p><div class="chart tall"><canvas id="desm-perdas"></canvas></div></div>
+      <div class="card"><h3>Quem mais ganhou floresta</h3><p class="sub" id="desm-ganhos-sub">mil km², desde 1990</p><div class="chart tall"><canvas id="desm-ganhos"></canvas></div></div>
+    </div>
+    <p class="stamp" id="desm-stamp"></p>
+  </section>
+
+  <!-- AQUECIMENTO -->
+  <section id="aquecimento" hidden>
+    <p class="intro">Quanto o planeta esquentou desde 1880, quanto CO₂ tem no ar e quem emite. Dados da NASA, da NOAA e do Our World in Data.</p>
+    <div class="row kpis" id="aq-kpis"></div>
+    <div class="card" style="margin-bottom:16px"><h3>Temperatura do planeta</h3><p class="sub">diferença em °C para a média de 1951 a 1980</p><div class="chart"><canvas id="aq-temp"></canvas></div></div>
+    <div class="row two">
+      <div class="card"><h3>CO₂ na atmosfera</h3><p class="sub">partes por milhão, Mauna Loa (Havaí)</p><div class="chart"><canvas id="aq-co2"></canvas></div></div>
+      <div class="card">
+        <div class="filters"><label for="aq-regiao">Região</label><select id="aq-regiao"></select>
+          <label for="aq-medida">Medida</label><select id="aq-medida"><option value="total">Total do país</option><option value="pessoa">Por pessoa</option></select></div>
+        <h3 id="aq-rank-titulo">Quem mais polui</h3><p class="sub" id="aq-rank-sub">milhões de toneladas de CO₂</p><div class="chart" style="height:340px"><canvas id="aq-rank"></canvas></div></div>
+    </div>
+    <div class="card" style="margin-bottom:16px">
+      <div class="filters">
+        <label for="aq-ordem">Ordenar por</label>
+        <select id="aq-ordem">
+          <option value="co2">Quem mais polui</option>
+          <option value="pib">Quem mais gera riqueza</option>
+          <option value="intensidade">Mais poluição por dólar</option>
+        </select>
+        <span style="color:var(--text-secondary);font-size:13px">usa o filtro de região acima</span>
+      </div>
+      <h3 id="aq-riq-titulo">Riqueza x poluição</h3>
+      <p class="sub" id="aq-riq-sub">PIB em dólares (esquerda) e CO₂ emitido (direita), no mesmo ano</p>
+      <div class="borboleta">
+        <div class="lado"><div class="lado-titulo" style="text-align:right">PIB (US$)</div><div class="chart" id="aq-riq-alt-1"><canvas id="aq-pib"></canvas></div></div>
+        <div class="lado"><div class="lado-titulo">CO₂ emitido (mi t)</div><div class="chart" id="aq-riq-alt-2"><canvas id="aq-co2p"></canvas></div></div>
+      </div>
+      <p class="pano-nota" id="aq-riq-nota"></p>
+    </div>
+    <div class="card">
+      <div class="filters"><label for="aq-pais">País</label><select id="aq-pais"></select></div>
+      <h3 id="aq-pais-titulo">Emissões do país</h3><p class="sub">milhões de toneladas de CO₂ por ano</p>
+      <div class="chart"><canvas id="aq-serie"></canvas></div>
+    </div>
+    <p class="stamp" id="aq-stamp"></p>
+  </section>
+
+  <!-- ANTÁRTICA -->
+  <section id="antartica" hidden>
+    <p class="intro">Área do mar ao redor da Antártica coberta por gelo, medida por satélite todos os dias desde 1978. Dados do NSIDC.</p>
+    <div class="row kpis" id="ant-kpis"></div>
+    <div class="row two">
+      <div class="card"><h3>Gelo ao longo dos anos</h3><p class="sub">milhões de km² - média e mínimo de cada ano</p><div class="chart"><canvas id="ant-anual"></canvas></div></div>
+      <div class="card"><h3>Este ano x a média histórica</h3><p class="sub">milhões de km² por mês</p><div class="chart"><canvas id="ant-mensal"></canvas></div></div>
+    </div>
+    <p class="stamp" id="ant-stamp"></p>
+  </section>
+</main>
+
+<dialog class="detalhe" id="detalhe" aria-labelledby="det-titulo">
+  <div class="det-head">
+    <div><h3 id="det-titulo"></h3><p class="sub" id="det-sub"></p></div>
+    <button class="det-fechar" id="det-fechar" aria-label="Fechar">×</button>
+  </div>
+  <div class="det-body">
+    <div class="det-controles">
+      <div class="seg" id="det-modo" role="group" aria-label="Como mostrar"></div>
+      <div class="seg" id="det-periodo" role="group" aria-label="Período"></div>
+      <label for="det-de" style="color:var(--text-secondary);font-size:13px">De</label><select id="det-de"></select>
+      <label for="det-ate" style="color:var(--text-secondary);font-size:13px">até</label><select id="det-ate"></select>
+    </div>
+    <div class="det-kpis" id="det-kpis"></div>
+    <div class="chart" style="height:320px"><canvas id="det-grafico"></canvas></div>
+    <details><summary>Ver ano a ano em tabela</summary><div class="table-wrap"><table id="det-tabela"></table></div></details>
+  </div>
+</dialog>
+<footer>
+  Pipeline: APIs públicas → Python/Spark no Databricks (tabelas Delta) → JSON → este site no GitHub Pages.
+  Código no repositório. Fontes: Open-Meteo, Banco Mundial/FAO, NASA GISTEMP, NOAA, Our World in Data, NSIDC.
+</footer>
+</div>
+</div>
+
+<script>
+const css = n => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
+const C = { s1: css('--s1'), s2: css('--s2'), s3: css('--s3'), s4: css('--s4'), s6: css('--s6'), s8: css('--s8'),
+            text: css('--text-secondary'), grid: css('--grid'), surface: css('--surface-1'), neutral: css('--neutral') };
+const fmt = (v, d = 1) => v == null ? '–' : Number(v).toLocaleString('pt-BR', { minimumFractionDigits: d, maximumFractionDigits: d });
+const fmtData = iso => new Date(iso).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' });
+
+Chart.defaults.color = C.text;
+Chart.defaults.font.family = 'system-ui, -apple-system, "Segoe UI", Roboto, sans-serif';
+Chart.defaults.borderColor = C.grid;
+Chart.defaults.plugins.legend.labels.boxWidth = 12;
+Chart.defaults.plugins.tooltip.backgroundColor = '#000';
+Chart.defaults.plugins.tooltip.padding = 10;
+Chart.defaults.maintainAspectRatio = false;
+
+const charts = {};
+function draw(id, config) {
+  if (charts[id]) charts[id].destroy();
+  charts[id] = new Chart(document.getElementById(id), config);
+}
+const lineDs = (label, data, color, extra = {}) => ({
+  label, data, borderColor: color, backgroundColor: color, borderWidth: 2,
+  pointRadius: 0, pointHoverRadius: 5, tension: 0.25, ...extra });
+const hover = { mode: 'index', intersect: false };
+const barRound = { borderRadius: 4, borderSkipped: 'start', barPercentage: 0.85, categoryPercentage: 0.9, maxBarThickness: 24 };
+
+function kpi(label, value, note) {
+  return `<div class="card kpi"><div class="label">${label}</div><div class="value">${value}</div><div class="note">${note || ''}</div></div>`;
+}
+function emptyState(sectionId, arquivo) {
+  document.getElementById(sectionId).innerHTML =
+    `<div class="empty">Os dados ainda não foram publicados. Rode o notebook no Databricks para gerar <code>data/${arquivo}</code>.</div>`;
+}
+const _cache = {};
+const _versao = Date.now();
+function load(arquivo) {
+  return _cache[arquivo] ??= fetch(`data/${arquivo}?v=${_versao}`).then(r => { if (!r.ok) throw new Error(arquivo); return r.json(); });
+}
+
+// ---------- CLIMA ----------
+function renderClima(d) {
+  const box = document.getElementById('clima-cidades');
+  box.innerHTML = d.cidades.map((c, i) => `
+    <div class="card city" role="button" tabindex="0" aria-pressed="${i === 0}" data-i="${i}">
+      <div class="name">${c.nome}</div>
+      <div class="temp">${fmt(c.atual.temperature_2m)}°C</div>
+      <div class="meta">Umidade ${fmt(c.atual.relative_humidity_2m, 0)}% · Vento ${fmt(c.atual.wind_speed_10m, 0)} km/h</div>
+    </div>`).join('');
+  const select = i => {
+    box.querySelectorAll('.city').forEach(el => el.setAttribute('aria-pressed', el.dataset.i == i));
+    const c = d.cidades[i], dia = c.diario;
+    const hoje = new Date().toISOString().slice(0, 10);
+    const labels = dia.time.map(t => t.slice(8, 10) + '/' + t.slice(5, 7));
+    document.getElementById('clima-sub').textContent = `°C por dia em ${c.nome} - a partir de hoje é previsão (linha tracejada)`;
+    const futuro = ctx => dia.time[ctx.p1DataIndex] > hoje ? [5, 4] : undefined;
+    draw('clima-temp', { type: 'line', data: { labels, datasets: [
+        lineDs('Máxima', dia.temperature_2m_max, C.s2, { segment: { borderDash: futuro } }),
+        lineDs('Mínima', dia.temperature_2m_min, C.s1, { segment: { borderDash: futuro } }) ] },
+      options: { interaction: hover, plugins: { tooltip: { callbacks: { label: x => `${x.dataset.label}: ${fmt(x.raw)}°C` } } } } });
+    draw('clima-chuva', { type: 'bar', data: { labels, datasets: [{ label: 'Chuva (mm)', data: dia.precipitation_sum,
+        backgroundColor: dia.time.map(t => t > hoje ? C.s1 + '80' : C.s1), ...barRound }] },
+      options: { plugins: { legend: { display: false }, tooltip: { callbacks: { label: x => `${fmt(x.raw)} mm` + (dia.time[x.dataIndex] > hoje ? ' (previsão)' : '') } } } } });
+  };
+  box.addEventListener('click', e => { const el = e.target.closest('.city'); if (el) select(el.dataset.i); });
+  box.addEventListener('keydown', e => { const el = e.target.closest('.city'); if (el && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); select(el.dataset.i); } });
+  select(0);
+  document.getElementById('clima-stamp').textContent = `Atualizado em ${fmtData(d.atualizado_em)} · Fonte: Open-Meteo`;
+}
+
+// ---------- DESMATAMENTO ----------
+const REGIOES = {
+  'East Asia & Pacific': 'Ásia Oriental e Pacífico', 'Europe & Central Asia': 'Europa e Ásia Central',
+  'Latin America & Caribbean': 'América Latina e Caribe', 'Middle East & North Africa': 'Oriente Médio e Norte da África',
+  'Middle East, North Africa, Afghanistan & Pakistan': 'Oriente Médio e Norte da África',
+  'North America': 'América do Norte', 'South Asia': 'Sul da Ásia', 'Sub-Saharan Africa': 'África Subsaariana',
+};
+const regiaoPt = r => r ? (REGIOES[r.trim()] || r.trim()) : '';
+
+function preencherRegioes(sel, regioes) {
+  sel.innerHTML = '<option value="">Mundo todo</option>' +
+    [...new Set(regioes.map(regiaoPt))].filter(Boolean).sort((a, b) => a.localeCompare(b, 'pt'))
+      .map(r => `<option value="${r}">${r}</option>`).join('');
+}
+function preencherPaises(sel, porPais, regiao, padrao) {
+  const lista = Object.entries(porPais).filter(([, p]) => !regiao || p.regiao === regiao)
+    .sort((a, b) => a[1].nome.localeCompare(b[1].nome, 'pt'));
+  sel.innerHTML = lista.map(([iso, p]) => `<option value="${iso}">${p.nome}</option>`).join('');
+  if (lista.some(([iso]) => iso === padrao)) sel.value = padrao;
+  return sel.value;
+}
+
+async function renderDesm(d) {
+  const mapa = await load('mapa-mundo.json');
+  const porPais = {};
+  d.serie_por_pais.forEach(r => (porPais[r.iso3] ??= { nome: r.pais, regiao: regiaoPt(r.regiao), anos: {} }).anos[r.ano] = r);
+  const anos = [...new Set(d.serie_por_pais.map(r => r.ano))].sort((a, b) => a - b);
+  const mundoPorAno = Object.fromEntries(d.mundo.map(m => [m.ano, m]));
+
+  const selRegiao = document.getElementById('desm-regiao');
+  const selPais = document.getElementById('desm-pais');
+  const slider = document.getElementById('desm-ano');
+  preencherRegioes(selRegiao, Object.values(porPais).map(p => p.regiao));
+  slider.min = anos[0]; slider.max = anos[anos.length - 1]; slider.value = anos[0];
+
+  const estado = { regiao: '', ano: anos[0], pais: 'BRA' };
+
+  // Agregado da região (ou do mundo) por ano: soma km² e reconstrói a % pela área de terra
+  const agregado = regiao => anos.map(ano => {
+    if (!regiao && mundoPorAno[ano]) return { ano, km2: mundoPorAno[ano].floresta_km2, pct: mundoPorAno[ano].floresta_pct };
+    let km2 = 0, terra = 0;
+    Object.values(porPais).forEach(p => {
+      if (regiao && p.regiao !== regiao) return;
+      const r = p.anos[ano]; if (!r || !r.floresta_pct) return;
+      km2 += r.floresta_km2; terra += r.floresta_km2 / (r.floresta_pct / 100);
+    });
+    return { ano, km2, pct: terra ? km2 / terra * 100 : null };
+  });
+
+  // ---- mapa ----
+  const svg = d3.select('#desm-mapa');
+  const proj = d3.geoNaturalEarth1().fitExtent([[5, 5], [955, 465]], mapa);
+  const path = d3.geoPath(proj);
+  const cor = d3.scaleSequential(d3.interpolateRgb('#1f3a24', '#3ddc5a')).domain([0, 70]).clamp(true);
+  const semDado = '#2a2a2a';
+  const tip = document.getElementById('desm-tip');
+  const paths = svg.selectAll('path').data(mapa.features).join('path').attr('d', path)
+    .on('mousemove', (ev, f) => {
+      const p = porPais[f.properties.iso3], r = p && p.anos[estado.ano];
+      const r0 = p && p.anos[anos[0]];
+      tip.hidden = false;
+      tip.innerHTML = `<strong>${p ? p.nome : f.properties.nome}</strong><br>` + (r
+        ? `${fmt(r.floresta_pct)}% de floresta em ${estado.ano}` + (r0 && estado.ano !== anos[0] ? `<br>${fmt(r0.floresta_pct)}% em ${anos[0]}` : '')
+        : 'sem dado');
+      const box = svg.node().parentNode.getBoundingClientRect();
+      const x = ev.clientX - box.left, y = ev.clientY - box.top;
+      tip.style.left = Math.min(x + 14, box.width - 190) + 'px'; tip.style.top = (y + 14) + 'px';
+    })
+    .on('mouseleave', () => tip.hidden = true)
+    .on('click', (ev, f) => { if (porPais[f.properties.iso3]) { selPais.value = f.properties.iso3; showPais(f.properties.iso3); } });
+
+  document.getElementById('desm-legenda').innerHTML =
+    `<span>0%</span><span class="bar" style="background:linear-gradient(90deg, ${cor(0)}, ${cor(35)}, ${cor(70)})"></span><span>70% ou mais de floresta</span>
+     <span style="display:inline-block;width:12px;height:10px;background:${semDado};border-radius:2px;margin-left:12px"></span><span>sem dado</span>`;
+
+  function pintarMapa() {
+    paths.attr('fill', f => { const p = porPais[f.properties.iso3], r = p && p.anos[estado.ano]; return r && r.floresta_pct != null ? cor(r.floresta_pct) : semDado; })
+         .classed('fora', f => { const p = porPais[f.properties.iso3]; return !!estado.regiao && (!p || p.regiao !== estado.regiao); });
+  }
+
+  // ---- KPIs do ano escolhido ----
+  function kpis() {
+    const serie = agregado(estado.regiao);
+    const ini = serie[0], cur = serie.find(x => x.ano === estado.ano) || serie[serie.length - 1];
+    const nome = estado.regiao || 'no mundo';
+    const br = porPais.BRA, brIni = br && br.anos[anos[0]], brCur = br && br.anos[estado.ano];
+    document.getElementById('desm-kpis').innerHTML =
+      kpi(`Floresta ${estado.regiao ? 'em ' + nome : nome} em ${estado.ano}`, fmt(cur.pct) + '%', `da área terrestre (era ${fmt(ini.pct)}% em ${ini.ano})`) +
+      kpi(`Perdido desde ${ini.ano}`, fmt(Math.max(0, ini.km2 - cur.km2) / 1e6, 2) + ' mi km²',
+          cur.km2 > ini.km2 ? `ganhou ${fmt((cur.km2 - ini.km2) / 1e3, 0)} mil km²` : `de floresta ${estado.regiao ? 'na região' : 'no planeta'}`) +
+      (brIni && brCur ? kpi(`Brasil em ${estado.ano}`, fmt(brCur.floresta_pct) + '%', `do território com floresta (era ${fmt(brIni.floresta_pct)}% em ${anos[0]})`) : '');
+    document.getElementById('desm-mapa-titulo').textContent = `Floresta ${estado.regiao ? 'em ' + estado.regiao : 'no mundo'} em ${estado.ano}`;
+    document.getElementById('desm-ano-label').textContent = estado.ano;
+  }
+
+  // ---- linha da região / mundo, com o ano marcado ----
+  function linhaArea() {
+    const serie = agregado(estado.regiao);
+    document.getElementById('desm-area-titulo').textContent = `Floresta ${estado.regiao ? 'em ' + estado.regiao : 'no mundo'}`;
+    const idx = serie.findIndex(x => x.ano === estado.ano);
+    draw('desm-mundo', { type: 'line', data: { labels: serie.map(x => x.ano), datasets: [lineDs('Floresta (%)', serie.map(x => x.pct), C.s6, {
+        pointRadius: serie.map((_, i) => i === idx ? 6 : 0), pointBackgroundColor: C.s6, pointBorderColor: C.surface, pointBorderWidth: 2 })] },
+      options: { animation: false, interaction: hover, plugins: { legend: { display: false }, tooltip: { callbacks: { label: x => `${fmt(x.raw, 2)}% da área terrestre` } } } } });
+  }
+
+  // ---- rankings de perdas e ganhos (respeitam a região e o ano escolhido) ----
+  function rankings() {
+    const fim = estado.ano === anos[0] ? anos[anos.length - 1] : estado.ano;
+    const lista = Object.entries(porPais).filter(([, p]) => !estado.regiao || p.regiao === estado.regiao)
+      .map(([iso, p]) => { const a = p.anos[anos[0]], b = p.anos[fim];
+        return a && b && a.floresta_km2 > 0 ? { pais: p.nome, var: b.floresta_km2 - a.floresta_km2, pct: (b.floresta_km2 / a.floresta_km2 - 1) * 100 } : null; })
+      .filter(Boolean);
+    const barras = (id, itens, corBarra) => draw(id, { type: 'bar',
+      data: { labels: itens.map(p => p.pais), datasets: [{ data: itens.map(p => Math.abs(p.var) / 1e3), backgroundColor: corBarra, ...barRound }] },
+      options: { indexAxis: 'y', plugins: { legend: { display: false }, tooltip: { callbacks: {
+        label: x => `${fmt(x.raw, 1)} mil km² (${fmt(itens[x.dataIndex].pct)}%)` } } }, scales: { y: { grid: { display: false } } } } });
+    barras('desm-perdas', lista.filter(p => p.var < 0).sort((a, b) => a.var - b.var).slice(0, 12), C.s8);
+    barras('desm-ganhos', lista.filter(p => p.var > 0).sort((a, b) => b.var - a.var).slice(0, 12), C.s6);
+    document.getElementById('desm-perdas-sub').textContent = `mil km² de floresta perdidos entre ${anos[0]} e ${fim}`;
+    document.getElementById('desm-ganhos-sub').textContent = `mil km² de floresta ganhos entre ${anos[0]} e ${fim}`;
+  }
+
+  // ---- país escolhido ----
+  function showPais(iso) {
+    const p = porPais[iso]; if (!p) return;
+    estado.pais = iso;
+    const linhas = anos.map(a => p.anos[a]).filter(Boolean);
+    document.getElementById('desm-pais-titulo').textContent = `Floresta em ${p.nome}`;
+    draw('desm-serie', { type: 'line', data: { labels: linhas.map(x => x.ano),
+        datasets: [lineDs('Floresta', linhas.map(x => x.floresta_km2 / 1e3), C.s6)] },
+      options: { interaction: hover, plugins: { legend: { display: false }, tooltip: { callbacks: {
+        label: x => `${fmt(x.raw, 1)} mil km² (${fmt(linhas[x.dataIndex].floresta_pct)}% do território)` } } } } });
+  }
+
+  function atualizarAno() { pintarMapa(); kpis(); linhaArea(); rankings(); }
+
+  slider.oninput = () => { estado.ano = +slider.value; atualizarAno(); };
+  selRegiao.onchange = () => {
+    estado.regiao = selRegiao.value;
+    showPais(preencherPaises(selPais, porPais, estado.regiao, estado.pais));
+    atualizarAno();
+  };
+  selPais.onchange = () => showPais(selPais.value);
+
+  let timer = null;
+  const play = document.getElementById('desm-play');
+  play.onclick = () => {
+    if (timer) { clearInterval(timer); timer = null; play.textContent = '▶ Play'; return; }
+    if (estado.ano >= anos[anos.length - 1]) estado.ano = anos[0] - 1;
+    play.textContent = '❚❚ Pausar';
+    timer = setInterval(() => {
+      estado.ano++; slider.value = estado.ano; atualizarAno();
+      if (estado.ano >= anos[anos.length - 1]) { clearInterval(timer); timer = null; play.textContent = '▶ Play'; }
+    }, 450);
+  };
+
+  showPais(preencherPaises(selPais, porPais, '', 'BRA'));
+  atualizarAno();
+  document.getElementById('desm-stamp').textContent = `Atualizado em ${fmtData(d.atualizado_em)} · Fonte: ${d.fonte}`;
+}
+
+// ---------- AQUECIMENTO ----------
+function prepararEmissoes(d) {
+  const porPais = {};
+  d.serie_por_pais.forEach(r => (porPais[r.iso3] ??= { nome: r.pais, regiao: regiaoPt(r.regiao), linhas: [] }).linhas.push(r));
+  const anoRk = d.ano_ranking;
+  const doAno = Object.entries(porPais).map(([iso, p]) => ({ iso, ...p, r: p.linhas.find(x => x.ano === anoRk) })).filter(x => x.r && x.r.co2_mi_ton != null);
+  return { porPais, anoRk, doAno };
+}
+
+// ---- Riqueza x poluição: barras espelhadas (PIB à esquerda, CO2 à direita) ----
+// px = prefixo dos ids ('aq' na aba Aquecimento, 'vg' na Visão geral)
+// soMaiores = true limita aos 12 países que mais emitem antes de ordenar
+function desenharRiqueza(px, doAno, anoRk, { regiao = '', ordem = 'co2', titulo = 'Riqueza x poluição', soMaiores = false } = {}) {
+  const campo = { co2: 'co2_mi_ton', pib: 'pib_usd', intensidade: 'kg_co2_por_usd' }[ordem];
+  let lista = doAno.filter(x => (!regiao || x.regiao === regiao) && x.r.pib_usd && x.r.co2_mi_ton);
+  if (soMaiores) lista = lista.sort((a, b) => b.r.co2_mi_ton - a.r.co2_mi_ton).slice(0, 12);
+  lista = lista.sort((a, b) => b.r[campo] - a.r[campo]).slice(0, 12);
+  const labels = lista.map(x => x.nome);
+  const altura = Math.max(220, lista.length * 30 + 40) + 'px';
+  document.getElementById(`${px}-riq-alt-1`).style.height = altura; document.getElementById(`${px}-riq-alt-2`).style.height = altura;
+  document.getElementById(`${px}-riq-titulo`).textContent = `${titulo}${regiao ? ' - ' + regiao : ''}`;
+  document.getElementById(`${px}-riq-sub`).textContent = soMaiores
+    ? `Os 12 países que mais emitem CO₂: PIB em dólares (esquerda) e CO₂ emitido (direita) em ${anoRk}`
+    : `PIB em dólares (esquerda) e CO₂ emitido (direita) em ${anoRk}`;
+  const dica = x => { const r = lista[x.dataIndex].r;
+    return [`PIB: US$ ${compacto(r.pib_usd, 2)}`, `CO₂: ${fmt(r.co2_mi_ton, 0)} mi t (${fmt(r.pct_do_mundo)}% do mundo)`,
+            `${fmt(r.kg_co2_por_usd, 2)} kg de CO₂ por dólar gerado`]; };
+  draw(`${px}-co2p`, { type: 'bar', data: { labels, datasets: [{ data: lista.map(x => x.r.co2_mi_ton), backgroundColor: C.s2, ...barRound }] },
+    options: { indexAxis: 'y', plugins: { legend: { display: false }, tooltip: { callbacks: { label: dica } } },
+      scales: { x: { ticks: { callback: v => compacto(v, 1), maxTicksLimit: 4 } }, y: { grid: { display: false } } } } });
+  // o lado esquerdo começa na mesma altura do direito (que reserva espaço pro nome do país)
+  draw(`${px}-pib`, { type: 'bar', data: { labels, datasets: [{ data: lista.map(x => x.r.pib_usd), backgroundColor: C.s1, ...barRound, borderSkipped: 'end' }] },
+    options: { layout: { padding: { top: charts[`${px}-co2p`].chartArea.top } }, indexAxis: 'y', plugins: { legend: { display: false }, tooltip: { callbacks: { label: dica } } },
+      scales: { x: { reverse: true, ticks: { callback: v => 'US$ ' + compacto(v, 1), maxTicksLimit: 4 } },
+                y: { position: 'right', grid: { display: false }, ticks: { display: false } } } } });
+  const mais = [...lista].sort((a, b) => b.r.kg_co2_por_usd - a.r.kg_co2_por_usd)[0];
+  const menos = [...lista].sort((a, b) => a.r.kg_co2_por_usd - b.r.kg_co2_por_usd)[0];
+  document.getElementById(`${px}-riq-nota`).textContent = mais && menos && mais !== menos
+    ? `Nessa lista, ${mais.nome} é quem mais polui para gerar cada dólar (${fmt(mais.r.kg_co2_por_usd, 2)} kg de CO₂ por US$), e ${menos.nome} é quem menos polui (${fmt(menos.r.kg_co2_por_usd, 2)} kg). Fontes: Banco Mundial (PIB) e Our World in Data (CO₂).`
+    : '';
+}
+
+// ---------- VISÃO GERAL ----------
+function renderVisao(d) {
+  const { anoRk, doAno } = prepararEmissoes(d);
+  const sel = document.getElementById('vg-ordem');
+  const desenhar = () => desenharRiqueza('vg', doAno, anoRk, { ordem: sel.value, titulo: 'Riqueza x poluição dos maiores países', soMaiores: true });
+  sel.onchange = desenhar;
+  desenhar();
+}
+
+function renderAq(d) {
+  const t = d.temperatura, ult = t[t.length - 1];
+  const quente = [...t].sort((a, b) => b.anomalia_c - a.anomalia_c)[0];
+  const co2 = d.co2_atmosfera, c0 = co2[0], c1 = co2[co2.length - 1];
+  const { porPais, anoRk, doAno } = prepararEmissoes(d);
+  const top = [...doAno].sort((a, b) => b.r.co2_mi_ton - a.r.co2_mi_ton)[0];
+
+  document.getElementById('aq-kpis').innerHTML =
+    kpi(`Temperatura em ${ult.ano}`, (ult.anomalia_c > 0 ? '+' : '') + fmt(ult.anomalia_c, 2) + ' °C', 'acima da média de 1951 a 1980') +
+    kpi('Ano mais quente', quente.ano, `+${fmt(quente.anomalia_c, 2)} °C`) +
+    kpi(`CO₂ no ar em ${c1.ano}`, fmt(c1.co2_ppm, 0) + ' ppm', `era ${fmt(c0.co2_ppm, 0)} ppm em ${c0.ano}`) +
+    (top ? kpi('País que mais polui', top.nome, `${fmt(top.r.co2_mi_ton, 0)} mi t de CO₂ em ${anoRk} (${fmt(top.r.pct_do_mundo)}% do mundo)`) : '');
+
+  draw('aq-temp', { type: 'bar', data: { labels: t.map(x => x.ano), datasets: [{ data: t.map(x => x.anomalia_c),
+      backgroundColor: t.map(x => x.anomalia_c >= 0 ? C.s8 : C.s1), borderRadius: 2, barPercentage: 1, categoryPercentage: 0.9 }] },
+    options: { plugins: { legend: { display: false }, tooltip: { callbacks: { label: x => `${x.raw > 0 ? '+' : ''}${fmt(x.raw, 2)} °C` } } },
+      scales: { x: { ticks: { maxTicksLimit: 12 }, grid: { display: false } } } } });
+
+  draw('aq-co2', { type: 'line', data: { labels: co2.map(x => x.ano), datasets: [lineDs('CO₂ (ppm)', co2.map(x => x.co2_ppm), C.s4)] },
+    options: { interaction: hover, plugins: { legend: { display: false }, tooltip: { callbacks: { label: x => `${fmt(x.raw, 1)} ppm` } } } } });
+
+  const selRegiao = document.getElementById('aq-regiao'), selMedida = document.getElementById('aq-medida');
+  const selPais = document.getElementById('aq-pais');
+  preencherRegioes(selRegiao, Object.values(porPais).map(p => p.regiao));
+  let paisAtual = 'BRA';
+
+  function ranking() {
+    const pessoa = selMedida.value === 'pessoa';
+    const campo = pessoa ? 'co2_por_pessoa_ton' : 'co2_mi_ton';
+    const rk = doAno.filter(x => (!selRegiao.value || x.regiao === selRegiao.value) && x.r[campo] != null)
+      .sort((a, b) => b.r[campo] - a.r[campo]).slice(0, 12);
+    document.getElementById('aq-rank-titulo').textContent = `Quem mais polui${selRegiao.value ? ' - ' + selRegiao.value : ''}`;
+    document.getElementById('aq-rank-sub').textContent = pessoa ? `toneladas de CO₂ por pessoa em ${anoRk}` : `milhões de toneladas de CO₂ em ${anoRk}`;
+    draw('aq-rank', { type: 'bar', data: { labels: rk.map(x => x.nome), datasets: [{ data: rk.map(x => x.r[campo]), backgroundColor: C.s2, ...barRound }] },
+      options: { indexAxis: 'y', plugins: { legend: { display: false }, tooltip: { callbacks: {
+        label: x => { const r = rk[x.dataIndex].r; return `${fmt(r.co2_mi_ton, 0)} mi t · ${fmt(r.pct_do_mundo)}% do mundo · ${fmt(r.co2_por_pessoa_ton)} t por pessoa`; } } } },
+        scales: { y: { grid: { display: false } } } } });
+  }
+  function showPais(iso) {
+    const p = porPais[iso]; if (!p) return;
+    paisAtual = iso;
+    document.getElementById('aq-pais-titulo').textContent = `Emissões de ${p.nome}`;
+    draw('aq-serie', { type: 'line', data: { labels: p.linhas.map(x => x.ano), datasets: [lineDs('CO₂', p.linhas.map(x => x.co2_mi_ton), C.s2)] },
+      options: { interaction: hover, plugins: { legend: { display: false }, tooltip: { callbacks: {
+        label: x => `${fmt(x.raw, 1)} mi t · ${fmt(p.linhas[x.dataIndex].co2_por_pessoa_ton, 2)} t por pessoa` } } } } });
+  }
+
+  const selOrdem = document.getElementById('aq-ordem');
+  const riqueza = () => desenharRiqueza('aq', doAno, anoRk, { regiao: selRegiao.value, ordem: selOrdem.value });
+  selOrdem.onchange = riqueza;
+  selRegiao.onchange = () => { ranking(); riqueza(); showPais(preencherPaises(selPais, porPais, selRegiao.value, paisAtual)); };
+  selMedida.onchange = ranking;
+  selPais.onchange = () => showPais(selPais.value);
+  ranking();
+  riqueza();
+  showPais(preencherPaises(selPais, porPais, '', 'BRA'));
+  document.getElementById('aq-stamp').textContent = `Atualizado em ${fmtData(d.atualizado_em)} · Fontes: ${d.fontes.join(', ')}`;
+}
+
+// ---------- ANTÁRTICA ----------
+function renderAnt(d) {
+  const a = d.anual.filter(x => !x.parcial);
+  const rec = d.menores_minimos[0];
+  const media = a.slice(0, 10).reduce((s, x) => s + x.media_mkm2, 0) / Math.min(10, a.length);
+  const ultAno = a[a.length - 1];
+  document.getElementById('ant-kpis').innerHTML =
+    kpi('Gelo hoje', fmt(d.ultimo_dia.extensao_mkm2, 2) + ' mi km²', `medido em ${d.ultimo_dia.data.split('-').reverse().join('/')}`) +
+    kpi('Menor mínimo já registrado', fmt(rec.minimo_mkm2, 2) + ' mi km²', `em ${rec.ano}`) +
+    kpi(`Média de ${ultAno.ano}`, fmt(ultAno.media_mkm2, 2) + ' mi km²', `${fmt((ultAno.media_mkm2 / media - 1) * 100)}% em relação aos primeiros 10 anos`);
+
+  draw('ant-anual', { type: 'line', data: { labels: a.map(x => x.ano), datasets: [
+      lineDs('Média do ano', a.map(x => x.media_mkm2), C.s1),
+      lineDs('Mínimo do ano', a.map(x => x.minimo_mkm2), C.s3) ] },
+    options: { interaction: hover, plugins: { tooltip: { callbacks: { label: x => `${x.dataset.label}: ${fmt(x.raw, 2)} mi km²` } } } } });
+
+  const meses = ['Jan','Fev','Mar','Abr','Mai','Jun','Jul','Ago','Set','Out','Nov','Dez'];
+  const anos = [...new Set(d.ultimos_anos_por_mes.map(x => x.ano))].sort();
+  const cores = [C.s3, C.s4, C.s2];
+  const ds = [lineDs('Média 1981-2010', d.media_mensal_1981_2010.map(x => x.media_1981_2010), C.text, { borderDash: [5, 4] })];
+  anos.forEach((ano, i) => {
+    const serie = Array(12).fill(null);
+    d.ultimos_anos_por_mes.filter(x => x.ano === ano).forEach(x => serie[x.mes - 1] = x.extensao_mkm2);
+    ds.push(lineDs(String(ano), serie, cores[cores.length - anos.length + i], { pointRadius: 2 }));
+  });
+  draw('ant-mensal', { type: 'line', data: { labels: meses, datasets: ds },
+    options: { interaction: hover, plugins: { tooltip: { callbacks: { label: x => `${x.dataset.label}: ${fmt(x.raw, 2)} mi km²` } } } } });
+  document.getElementById('ant-stamp').textContent = `Atualizado em ${fmtData(d.atualizado_em)} · Fonte: ${d.fonte}`;
+}
+
+// ---------- PANORAMA (cards do topo) ----------
+const compacto = (v, casas = 1) => Number(v).toLocaleString('pt-BR', { notation: 'compact', maximumFractionDigits: casas });
+function valorFormatado(ind, v) {
+  if (ind.unidade === '°C' || ind.unidade === 'ppm') return `${ind.unidade === '°C' && v > 0 ? '+' : ''}${fmt(v, ind.casas)}<small>${ind.unidade}</small>`;
+  return `${compacto(v, 2)}<small>${ind.unidade}</small>`;
+}
+function diferenca(ind, v) {
+  if (ind.unidade === '°C') return `${v > 0 ? '+' : ''}${fmt(v, 2)} °C`;
+  if (ind.unidade === 'ppm') return `${v > 0 ? '+' : ''}${fmt(v, 0)} ppm`;
+  return `${v > 0 ? '+' : '−'}${compacto(Math.abs(v), 2)} ${ind.unidade}`;
+}
+function sparkline(ind, ano) {
+  const s = ind.serie, w = 200, h = 34, pad = 3;
+  const xs = s.map(p => p.ano), ys = s.map(p => p.valor);
+  const x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(...ys), y1 = Math.max(...ys);
+  const X = a => pad + (a - x0) / (x1 - x0 || 1) * (w - 2 * pad);
+  const Y = v => h - pad - (v - y0) / (y1 - y0 || 1) * (h - 2 * pad);
+  const pts = s.map(p => `${X(p.ano).toFixed(1)},${Y(p.valor).toFixed(1)}`).join(' ');
+  const atual = s.find(p => p.ano === ano);
+  return `<svg class="spark" viewBox="0 0 ${w} ${h}" preserveAspectRatio="none" aria-hidden="true">
+    <polyline points="${pts}" fill="none" stroke="${C.text}" stroke-width="1.5" vector-effect="non-scaling-stroke" opacity=".6"/>
+    ${atual ? `<circle cx="${X(ano)}" cy="${Y(atual.valor)}" r="3.5" fill="${C.s1}" stroke="${C.surface}" stroke-width="1.5"/>` : ''}
+  </svg>`;
+}
+async function iniciarPanorama() {
+  let d;
+  try { d = await load('panorama.json'); }
+  catch { document.getElementById('panorama').hidden = true; return; }
+  const ind = d.indicadores.filter(i => i.serie.length);
+  const anos = ind.flatMap(i => i.serie.map(p => p.ano));
+  const minAno = Math.max(1880, Math.min(...anos)), maxAno = Math.max(...anos);
+  const slider = document.getElementById('pano-ano');
+  slider.min = minAno; slider.max = maxAno; slider.value = maxAno;
+
+  function render(ano) {
+    document.getElementById('pano-ano-titulo').textContent = ano;
+    document.getElementById('pano-cards').innerHTML = ind.map(i => {
+      const ini = i.serie[0], fim = i.serie[i.serie.length - 1];
+      if (ano < ini.ano) {
+        return `<div class="pano sem-dado" role="button" tabindex="0" data-id="${i.id}"><div class="label">${i.nome}<span class="abrir">ver detalhe ↗</span></div><div class="value">ainda não medido</div><div class="delta">a medição começa em ${ini.ano}</div>${sparkline(i, ano)}<div class="fonte">${i.fonte}</div></div>`;
+      }
+      // depois do último dado publicado, mostra o último valor disponível
+      const p = i.serie.find(x => x.ano === ano) || fim;
+      const dif = p.valor - ini.valor;
+      const estavel = i.unidade === '°C' ? Math.abs(dif) < 0.05 : Math.abs(dif) < Math.abs(ini.valor) * 0.003;
+      const piorou = (i.melhor === 'maior' && dif < 0) || (i.melhor === 'menor' && dif > 0);
+      let tag = p.ano === ini.ano ? 'início da série'
+        : estavel ? `<span class="estavel">● estável</span> desde ${ini.ano}`
+        : `<span class="${piorou ? 'pior' : 'melhor'}">${piorou ? '▼ piorou' : '▲ melhorou'}</span> ${diferenca(i, dif)} desde ${ini.ano}`;
+      if (p.ano !== ano) tag = `último dado: ${p.ano} · ` + tag;
+      return `<div class="pano" role="button" tabindex="0" data-id="${i.id}"><div class="label">${i.nome}<span class="abrir">ver detalhe ↗</span></div><div class="value">${valorFormatado(i, p.valor)}</div><div class="delta">${tag}</div>${sparkline(i, p.ano)}<div class="fonte">${i.fonte}</div></div>`;
+    }).join('');
+    document.getElementById('pano-nota').textContent = `Temperaturas: diferença para a média histórica de cada fonte. Gelo: média de área coberta no ano. Atualizado em ${fmtData(d.atualizado_em)}.`;
+  }
+  slider.oninput = () => render(+slider.value);
+  let timer = null; const play = document.getElementById('pano-play');
+  play.onclick = () => {
+    if (timer) { clearInterval(timer); timer = null; play.textContent = '▶ Play'; return; }
+    let ano = +slider.value >= maxAno ? Math.max(minAno, 1960) : +slider.value;
+    play.textContent = '❚❚ Pausar';
+    timer = setInterval(() => {
+      slider.value = ano; render(ano); ano++;
+      if (ano > maxAno) { clearInterval(timer); timer = null; play.textContent = '▶ Play'; }
+    }, 300);
+  };
+  const cards = document.getElementById('pano-cards');
+  const abrirCard = el => { if (el) abrirDetalhe(ind.find(i => i.id === el.dataset.id)); };
+  cards.addEventListener('click', e => abrirCard(e.target.closest('.pano')));
+  cards.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); abrirCard(e.target.closest('.pano')); } });
+  render(maxAno);
+}
+
+// ---------- POP-UP DE DETALHE DO CARD ----------
+function abrirDetalhe(ind) {
+  if (!ind) return;
+  const dlg = document.getElementById('detalhe');
+  const temp = ind.unidade === '°C';
+  const anos = ind.serie.map(p => p.ano);
+  const modos = temp
+    ? [['valor', 'Valor'], ['delta', 'Mudança ano a ano']]
+    : [['valor', 'Volume'], ['pct', '% vs início'], ['delta', 'Mudança ano a ano']];
+  const est = { modo: 'valor', de: anos[0], ate: anos[anos.length - 1] };
+  const unidadeTxt = u => u === 'ha' ? 'hectares' : u === 'km²' ? 'km²' : u;
+
+  document.getElementById('det-titulo').textContent = ind.nome;
+  document.getElementById('det-sub').textContent = `Fonte: ${ind.fonte} · ${anos[0]} a ${anos[anos.length - 1]}`;
+
+  const selDe = document.getElementById('det-de'), selAte = document.getElementById('det-ate');
+  const opts = anos.map(a => `<option value="${a}">${a}</option>`).join('');
+  selDe.innerHTML = opts; selAte.innerHTML = opts;
+
+  const modoBox = document.getElementById('det-modo');
+  modoBox.innerHTML = modos.map(([k, n]) => `<button data-k="${k}">${n}</button>`).join('');
+  const perBox = document.getElementById('det-periodo');
+  const total = anos[anos.length - 1] - anos[0];
+  const presets = [[10, '10 anos'], [20, '20 anos'], [30, '30 anos'], [0, 'Tudo']].filter(([n]) => n === 0 || n < total);
+  perBox.innerHTML = presets.map(([n, t]) => `<button data-n="${n}">${t}</button>`).join('');
+
+  const fmtVal = v => temp ? `${v > 0 ? '+' : ''}${fmt(v, 2)} °C` : ind.unidade === 'ppm' ? `${fmt(v, 1)} ppm` : `${compacto(v, 2)} ${ind.unidade}`;
+  const fmtDif = v => temp ? `${v > 0 ? '+' : ''}${fmt(v, 2)} °C` : ind.unidade === 'ppm' ? `${v > 0 ? '+' : ''}${fmt(v, 1)} ppm` : `${v > 0 ? '+' : '−'}${compacto(Math.abs(v), 2)} ${ind.unidade}`;
+  const fmtPct = v => `${v > 0 ? '+' : ''}${fmt(v, 2)}%`;
+
+  function atualizar() {
+    selDe.value = est.de; selAte.value = est.ate;
+    modoBox.querySelectorAll('button').forEach(b => b.setAttribute('aria-pressed', b.dataset.k === est.modo));
+    perBox.querySelectorAll('button').forEach(b => {
+      const n = +b.dataset.n;
+      b.setAttribute('aria-pressed', n === 0 ? (est.de === anos[0] && est.ate === anos[anos.length - 1]) : (est.ate === anos[anos.length - 1] && est.ate - est.de === n));
+    });
+    const s = ind.serie.filter(p => p.ano >= est.de && p.ano <= est.ate);
+    if (s.length < 2) return;
+    const base = s[0].valor, fim = s[s.length - 1];
+    const linhas = s.map((p, i) => ({ ano: p.ano, valor: p.valor,
+      pct: base ? (p.valor / base - 1) * 100 : null, delta: i ? p.valor - s[i - 1].valor : null }));
+    const piorou = v => (ind.melhor === 'maior' && v < 0) || (ind.melhor === 'menor' && v > 0);
+
+    // KPIs do período
+    const deltas = linhas.filter(l => l.delta != null);
+    const pior = [...deltas].sort((a, b) => ind.melhor === 'maior' ? a.delta - b.delta : b.delta - a.delta)[0];
+    const difTotal = fim.valor - base;
+    document.getElementById('det-kpis').innerHTML =
+      `<div><span>Em ${s[0].ano}</span><strong>${fmtVal(base)}</strong></div>` +
+      `<div><span>Em ${fim.ano}</span><strong>${fmtVal(fim.valor)}</strong></div>` +
+      `<div><span>Mudança no período</span><strong>${fmtDif(difTotal)}${!temp && base ? ` (${fmtPct((fim.valor / base - 1) * 100)})` : ''}</strong></div>` +
+      `<div><span>Média por ano</span><strong>${fmtDif(difTotal / (fim.ano - s[0].ano))}</strong></div>` +
+      (pior ? `<div><span>Pior ano</span><strong>${pior.ano} (${fmtDif(pior.delta)})</strong></div>` : '');
+
+    // gráfico
+    let ds, ticks;
+    if (est.modo === 'delta') {
+      ds = [{ data: linhas.map(l => l.delta), backgroundColor: linhas.map(l => l.delta == null ? 'transparent' : piorou(l.delta) ? C.s8 : C.s6), borderRadius: 3, barPercentage: 0.9, categoryPercentage: 0.9, maxBarThickness: 24 }];
+      ticks = v => temp ? fmt(v, 2) : ind.unidade === 'ppm' ? fmt(v, 1) : compacto(v, 1);
+      draw('det-grafico', { type: 'bar', data: { labels: linhas.map(l => l.ano), datasets: ds },
+        options: { plugins: { legend: { display: false }, tooltip: { callbacks: { label: x => x.raw == null ? '' : `${fmtDif(x.raw)} vs ano anterior` } } },
+          scales: { x: { grid: { display: false }, ticks: { maxTicksLimit: 14 } }, y: { ticks: { callback: ticks } } } } });
+    } else {
+      const pct = est.modo === 'pct';
+      draw('det-grafico', { type: 'line', data: { labels: linhas.map(l => l.ano),
+          datasets: [lineDs(ind.nome, linhas.map(l => pct ? l.pct : l.valor), C.s1, { fill: !pct && !temp ? false : false })] },
+        options: { interaction: hover, plugins: { legend: { display: false }, tooltip: { callbacks: {
+            label: x => { const l = linhas[x.dataIndex]; return [`${fmtVal(l.valor)}`, !temp && l.pct != null ? `${fmtPct(l.pct)} vs ${s[0].ano}` : null, l.delta != null ? `${fmtDif(l.delta)} vs ano anterior` : null].filter(Boolean); } } } },
+          scales: { x: { ticks: { maxTicksLimit: 14 } }, y: { ticks: { callback: v => pct ? fmt(v, 1) + '%' : temp ? fmt(v, 1) : ind.unidade === 'ppm' ? fmt(v, 0) : compacto(v, 2) } } } } });
+    }
+
+    // tabela
+    document.getElementById('det-tabela').innerHTML =
+      `<thead><tr><th>Ano</th><th class="n">Valor</th><th class="n">vs ano anterior</th>${temp ? '' : `<th class="n">% vs ${s[0].ano}</th>`}</tr></thead><tbody>` +
+      [...linhas].reverse().map(l => `<tr><td>${l.ano}</td><td class="n">${fmtVal(l.valor)}</td><td class="n">${l.delta == null ? '–' : fmtDif(l.delta)}</td>${temp ? '' : `<td class="n">${l.pct == null ? '–' : fmtPct(l.pct)}</td>`}</tr>`).join('') + '</tbody>';
+  }
+
+  modoBox.onclick = e => { const b = e.target.closest('button'); if (b) { est.modo = b.dataset.k; atualizar(); } };
+  perBox.onclick = e => { const b = e.target.closest('button'); if (!b) return; const n = +b.dataset.n;
+    est.ate = anos[anos.length - 1]; est.de = n ? Math.max(anos[0], est.ate - n) : anos[0];
+    if (!anos.includes(est.de)) est.de = anos.find(a => a >= est.de); atualizar(); };
+  selDe.onchange = () => { est.de = +selDe.value; if (est.de >= est.ate) est.ate = anos[anos.indexOf(est.de) + 1] || est.de; atualizar(); };
+  selAte.onchange = () => { est.ate = +selAte.value; if (est.ate <= est.de) est.de = anos[anos.indexOf(est.ate) - 1] || est.ate; atualizar(); };
+
+  dlg.showModal();
+  atualizar();
+}
+document.getElementById('det-fechar').onclick = () => document.getElementById('detalhe').close();
+document.getElementById('detalhe').addEventListener('click', e => { if (e.target.id === 'detalhe') e.target.close(); });
+iniciarPanorama();
+
+// ---------- MAPA ANIMADO: FLORESTA + TEMPERATURA ----------
+async function iniciarGlobo() {
+  let mapa, temp, desm, pano;
+  try { [mapa, temp] = await Promise.all([load('mapa-mundo.json'), load('mapa_temperatura.json')]); }
+  catch { document.getElementById('globo').hidden = true; return; }
+  try { desm = await load('desmatamento.json'); } catch { desm = null; }
+  try { pano = await load('panorama.json'); } catch { pano = null; }
+
+  const W = 960, H = 470, dpr = window.devicePixelRatio || 1;
+  const canvas = document.getElementById('globo-canvas'), ctx = canvas.getContext('2d');
+  canvas.width = W * dpr; canvas.height = H * dpr; ctx.scale(dpr, dpr);
+  const proj = d3.geoNaturalEarth1().fitExtent([[6, 6], [W - 6, H - 6]], { type: 'Sphere' });
+  const geo = d3.geoPath(proj, ctx);
+
+  // células da grade (cada uma vira um polígono na projeção)
+  const passo = temp.passo_graus, nLon = temp.lons.length;
+  const celulas = [];
+  temp.lats.forEach((la, i) => temp.lons.forEach((lo, j) => {
+    const a = la - passo / 2, b = la + passo / 2, c = lo - passo / 2, d = lo + passo / 2;
+    const anel = [[c, a], [c, b], [(c + d) / 2, b], [d, b], [d, a], [(c + d) / 2, a], [c, a]];
+    const pth = new Path2D(d3.geoPath(proj)({ type: 'Polygon', coordinates: [anel] }) || '');
+    celulas.push(pth);
+  }));
+  const paisesPath = mapa.features.map(f => ({ f, p: new Path2D(d3.geoPath(proj)(f) || '') }));
+  const esfera = new Path2D(d3.geoPath(proj)({ type: 'Sphere' }));
+
+  // floresta por país e ano
+  const floresta = {};
+  (desm ? desm.serie_por_pais : []).forEach(r => (floresta[r.iso3] ??= {})[r.ano] = r.floresta_pct);
+  const anosFloresta = desm ? [...new Set(desm.serie_por_pais.map(r => r.ano))] : [];
+  const anoFlorestaMin = anosFloresta.length ? Math.min(...anosFloresta) : null, anoFlorestaMax = anosFloresta.length ? Math.max(...anosFloresta) : null;
+
+  const corTemp = d3.scaleLinear().domain([-2, -1, 0, 1, 2]).range(['#1b64be', '#6aabf1', '#2b2f36', '#f18a59', '#dc3c3d']).clamp(true);
+  const corFloresta = d3.scaleSequential(d3.interpolateRgb('#1f3a24', '#3ddc5a')).domain([0, 70]).clamp(true);
+  const anosTemp = Object.keys(temp.anos).map(Number).sort((a, b) => a - b);
+  const est = { camada: 'floresta', ano: anosTemp[anosTemp.length - 1] };
+
+  const serie = id => pano && (pano.indicadores.find(i => i.id === id) || {}).serie;
+  const valorAno = (sr, ano) => { if (!sr) return null; const p = sr.find(x => x.ano === ano); return p ? p.valor : null; };
+
+  function faixa() {
+    // no modo floresta, os anos vão até onde há dado de floresta e de temperatura
+    if (est.camada === 'floresta' && anoFlorestaMin) return [Math.max(anoFlorestaMin, anosTemp[0]), Math.max(anosTemp[anosTemp.length - 1], anoFlorestaMax)];
+    return [anosTemp[0], anosTemp[anosTemp.length - 1]];
+  }
+  const slider = document.getElementById('globo-ano'), input = document.getElementById('globo-ano-input');
+  function ajustarFaixa() {
+    const [a, b] = faixa();
+    slider.min = input.min = a; slider.max = input.max = b;
+    est.ano = Math.min(b, Math.max(a, est.ano));
+  }
+
+  function desenhar() {
+    const ano = est.ano;
+    const anoT = temp.anos[ano] ? ano : anosTemp.filter(a => a <= ano).pop() ?? anosTemp[0];
+    const grade = temp.anos[anoT];
+    ctx.clearRect(0, 0, W, H);
+    ctx.save(); ctx.clip(esfera);
+    ctx.fillStyle = '#12161c'; ctx.fill(esfera);
+    for (let k = 0; k < celulas.length; k++) {
+      const v = grade[k];
+      if (v == null) continue;
+      const cor = corTemp(v * temp.escala);
+      ctx.fillStyle = cor; ctx.fill(celulas[k]);
+      ctx.strokeStyle = cor; ctx.lineWidth = 0.8; ctx.stroke(celulas[k]);   // fecha as frestas entre células
+    }
+    // países
+    const anoF = anoFlorestaMax ? Math.min(ano, anoFlorestaMax) : null;
+    for (const { f, p } of paisesPath) {
+      if (est.camada === 'floresta') {
+        const v = floresta[f.properties.iso3] && floresta[f.properties.iso3][anoF];
+        ctx.fillStyle = v != null ? corFloresta(v) : '#2a2a2a';
+        ctx.fill(p);
+        ctx.strokeStyle = '#191919'; ctx.lineWidth = 0.5; ctx.stroke(p);
+      } else {
+        ctx.strokeStyle = 'rgba(255,255,255,.35)'; ctx.lineWidth = 0.6; ctx.stroke(p);
+      }
+    }
+    ctx.restore();
+    ctx.strokeStyle = '#2e2e2e'; ctx.lineWidth = 1; ctx.stroke(esfera);
+
+    slider.value = ano; input.value = ano;
+    document.getElementById('globo-ano-grande').textContent = ano;
+    const tp = valorAno(serie('temp_planeta'), ano), oc = valorAno(serie('temp_oceano'), ano);
+    const fl = valorAno(serie('floresta_mundo'), Math.min(ano, anoFlorestaMax || ano)), co2 = valorAno(serie('co2'), ano);
+    const partes = [];
+    if (tp != null) partes.push(`Planeta <b>${tp > 0 ? '+' : ''}${fmt(tp, 2)} °C</b>`);
+    if (oc != null) partes.push(`Oceano <b>${oc > 0 ? '+' : ''}${fmt(oc, 2)} °C</b>`);
+    if (fl != null && est.camada === 'floresta') partes.push(`Floresta <b>${compacto(fl, 2)} ha</b>`);
+    if (co2 != null) partes.push(`CO₂ <b>${fmt(co2, 0)} ppm</b>`);
+    document.getElementById('globo-resumo').innerHTML = partes.join(' · ');
+    const notas = [];
+    if (anoT !== ano) notas.push(`temperatura de ${anoT} (último ano completo)`);
+    if (est.camada === 'floresta' && anoF !== ano) notas.push(`floresta de ${anoF} (último dado publicado)`);
+    document.getElementById('globo-nota').textContent =
+      (notas.length ? `Mostrando ${notas.join(' e ')}. ` : '') +
+      `Temperatura: ${temp.fonte}, em grade de ${passo}°. Floresta: % do território de cada país (Banco Mundial / FAO).`;
+  }
+
+  function legendas() {
+    const g = (cor, a, b) => `linear-gradient(90deg, ${d3.range(0, 1.01, 0.25).map(t => cor(a + (b - a) * t)).join(',')})`;
+    const temp = `<div class="legend"><span>−2 °C</span><span class="bar" style="background:${g(corTemp, -2, 2)}"></span><span>+2 °C ${est.camada === 'floresta' ? 'no oceano' : ''} (vs 1951-1980)</span></div>`;
+    const flo = `<div class="legend"><span>0%</span><span class="bar" style="background:${g(corFloresta, 0, 70)}"></span><span>70%+ de floresta no país</span></div>`;
+    document.getElementById('globo-legendas').innerHTML = est.camada === 'floresta' ? flo + temp : temp;
+  }
+
+  // tooltip
+  const tip = document.getElementById('globo-tip');
+  canvas.addEventListener('mousemove', ev => {
+    const box = canvas.getBoundingClientRect();
+    const x = (ev.clientX - box.left) * W / box.width, y = (ev.clientY - box.top) * H / box.height;
+    const ll = proj.invert([x, y]);
+    if (!ll || !d3.geoContains({ type: 'Sphere' }, ll)) { tip.hidden = true; return; }
+    const pais = mapa.features.find(f => d3.geoContains(f, ll));
+    const i = temp.lats.findIndex(la => Math.abs(la - ll[1]) <= passo / 2), j = temp.lons.findIndex(lo => Math.abs(lo - ll[0]) <= passo / 2);
+    const anoT = temp.anos[est.ano] ? est.ano : anosTemp[anosTemp.length - 1];
+    const v = i >= 0 && j >= 0 ? temp.anos[anoT][i * nLon + j] : null;
+    let html = pais ? `<strong>${pais.properties.nome}</strong><br>` : '<strong>Oceano</strong><br>';
+    if (pais && est.camada === 'floresta') {
+      const anoF = Math.min(est.ano, anoFlorestaMax || est.ano);
+      const f = floresta[pais.properties.iso3] && floresta[pais.properties.iso3][anoF];
+      const f0 = floresta[pais.properties.iso3] && floresta[pais.properties.iso3][anoFlorestaMin];
+      html += f != null ? `${fmt(f)}% de floresta em ${anoF}` + (f0 != null && anoF !== anoFlorestaMin ? ` (era ${fmt(f0)}% em ${anoFlorestaMin})` : '') : 'sem dado de floresta';
+      if (v != null) html += '<br>';
+    }
+    if (v != null) html += `Temperatura: ${v > 0 ? '+' : ''}${fmt(v * temp.escala, 1)} °C vs 1951-1980`;
+    tip.innerHTML = html; tip.hidden = false;
+    const wb = canvas.parentNode.getBoundingClientRect();
+    tip.style.left = Math.min(ev.clientX - wb.left + 14, wb.width - 230) + 'px'; tip.style.top = (ev.clientY - wb.top + 14) + 'px';
+  });
+  canvas.addEventListener('mouseleave', () => tip.hidden = true);
+
+  // controles
+  slider.oninput = () => { est.ano = +slider.value; desenhar(); };
+  input.onchange = () => { const [a, b] = faixa(); est.ano = Math.min(b, Math.max(a, +input.value || b)); desenhar(); };
+  document.getElementById('globo-camada').onclick = e => {
+    const b = e.target.closest('button'); if (!b) return;
+    est.camada = b.dataset.k;
+    document.querySelectorAll('#globo-camada button').forEach(x => x.setAttribute('aria-pressed', x === b));
+    ajustarFaixa(); legendas(); desenhar();
+  };
+  let timer = null; const play = document.getElementById('globo-play');
+  play.onclick = () => {
+    if (timer) { clearInterval(timer); timer = null; play.textContent = '▶ Play'; return; }
+    const [a, b] = faixa();
+    if (est.ano >= b) est.ano = a;
+    play.textContent = '❚❚ Pausar';
+    timer = setInterval(() => {
+      desenhar();
+      if (est.ano >= b) { clearInterval(timer); timer = null; play.textContent = '▶ Play'; return; }
+      est.ano++;
+    }, 350);
+  };
+
+  ajustarFaixa(); legendas(); desenhar();
+}
+iniciarGlobo();
+
+// ---------- ABAS ----------
+// [arquivo, função que desenha, onde mostrar o aviso se o arquivo não existir (padrão: a seção inteira)]
+const painéis = {
+  visao: ['aquecimento.json', renderVisao, 'vg-riqueza'],
+  clima: ['clima.json', renderClima],
+  desmatamento: ['desmatamento.json', renderDesm],
+  aquecimento: ['aquecimento.json', renderAq],
+  antartica: ['antartica.json', renderAnt],
+};
+const carregados = {};
+async function abrir(tab) {
+  document.querySelectorAll('.menu button').forEach(b => b.setAttribute('aria-selected', b.dataset.tab === tab));
+  document.getElementById('titulo-pagina').textContent = document.querySelector(`.menu button[data-tab="${tab}"] span`).textContent;
+  document.getElementById('sidebar').classList.remove('aberto');
+  document.querySelectorAll('main > section').forEach(s => s.hidden = s.id !== tab);
+  history.replaceState(null, '', '#' + tab);
+  if (carregados[tab]) return;
+  carregados[tab] = true;
+  const [arquivo, render, alvo] = painéis[tab];
+  try { await render(await load(arquivo)); }
+  catch (e) { console.error(e); emptyState(alvo || tab, arquivo); }
+}
+document.querySelectorAll('.menu button').forEach(b => b.onclick = () => abrir(b.dataset.tab));
+document.getElementById('abrir-menu').onclick = e => { e.stopPropagation(); document.getElementById('sidebar').classList.toggle('aberto'); };
+document.addEventListener('click', e => { const sb = document.getElementById('sidebar'); if (sb.classList.contains('aberto') && !sb.contains(e.target)) sb.classList.remove('aberto'); });
+abrir(painéis[location.hash.slice(1)] ? location.hash.slice(1) : 'visao');
+</script>
+</body>
+</html>
