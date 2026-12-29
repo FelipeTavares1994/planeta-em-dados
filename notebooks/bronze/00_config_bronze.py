@@ -27,7 +27,6 @@ from datetime import datetime, timezone
 
 import pandas as pd
 import requests
-from pyspark.sql import DataFrame as SparkDataFrame
 from pyspark.sql import functions as F
 
 SCHEMA = "workspace.ftr_bronze_api_mundo"
@@ -73,7 +72,8 @@ def preparar_bronze(df, view, fonte):
       _fonte       -> URL / origem do dado
       _data_carga  -> quando esta execução rodou (UTC)
     """
-    if isinstance(df, SparkDataFrame):
+    # no serverless o Spark DataFrame é do Spark Connect (outra classe), por isso o teste é "é pandas?"
+    if not isinstance(df, pd.DataFrame):
         sdf = df
     else:
         pdf = df.copy()

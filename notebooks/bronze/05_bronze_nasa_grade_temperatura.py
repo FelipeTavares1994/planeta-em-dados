@@ -13,7 +13,12 @@
 
 # COMMAND ----------
 
-# MAGIC %pip install xarray netCDF4 --quiet
+# MAGIC %pip install xarray netCDF4 "numpy<2" --quiet
+
+# COMMAND ----------
+
+# "numpy<2" evita que o pip troque o numpy que o Databricks já carregou; o restart faz o Python ler os pacotes novos
+dbutils.library.restartPython()
 
 # COMMAND ----------
 
